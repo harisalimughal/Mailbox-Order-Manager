@@ -1,6 +1,6 @@
 # Mailbox Order Manager
 
-**Demo video (3 min):** VIDEO_LINK_HERE
+**Demo video:** https://www.loom.com/share/13fd58e711cd4a0897c1b7f79a12f90b
 
 Internal tool for ordering pre-warmed Google Workspace and Microsoft 365
 mailboxes. Customers place orders, a background worker provisions the
