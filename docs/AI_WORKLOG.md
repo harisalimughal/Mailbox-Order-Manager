@@ -73,7 +73,7 @@ None yet. Will note here if anything is hand-edited instead of asked for.
 | Phase | Description | Time |
 |---|---|---|
 | 0 | Planning and architecture | 30 min |
-| 1 | Project setup, database, core order logic and tests | 15 min so far (setup done) |
+| 1 | Project setup, database, core order logic and tests | 40 min |
 | 2 | Provider abstraction and background worker | not started |
 | 3 | Authentication and RBAC | not started |
 | 4 | Customer and admin dashboards | not started |
