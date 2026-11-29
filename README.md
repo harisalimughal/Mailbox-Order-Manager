@@ -51,3 +51,14 @@ npm run dev
 ```
 
 Then open http://localhost:3000.
+
+## Tests
+
+```bash
+npm test            # run all tests once
+npm run typecheck   # strict TypeScript check
+```
+
+Some tests use the Docker Postgres, so start it first (`docker compose up -d`).
+They clear the order tables before each test, so running them wipes any
+local orders you created by hand.
