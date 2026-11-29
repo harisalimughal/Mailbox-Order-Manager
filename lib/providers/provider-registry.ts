@@ -1,6 +1,6 @@
 import type { Provider } from "@prisma/client";
 import type { MailboxProvider } from "./mailbox-provider";
-import type { SimulationOptions } from "./simulated-provider";
+import type { SimulationOptions } from "./fake-provider-api";
 import { GoogleMailboxProvider } from "./google-provider";
 import { MicrosoftMailboxProvider } from "./microsoft-provider";
 
