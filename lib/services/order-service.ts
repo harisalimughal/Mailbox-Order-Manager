@@ -1,0 +1,70 @@
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/db/prisma";
+import type { ActingUser } from "@/lib/auth/acting-user";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/lib/errors";
+import type { CreateOrderInput } from "@/lib/validation/order-schemas";
+import { orderRepository, type OrderWithMailboxes } from "@/lib/repositories/order-repository";
+import { mailboxRepository } from "@/lib/repositories/mailbox-repository";
+import { auditLogRepository } from "@/lib/repositories/audit-log-repository";
+
+const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
+
+function assertSamePayload(existing: OrderWithMailboxes, input: CreateOrderInput): void {
+  const same =
+    existing.domain === input.domain &&
+    existing.provider === input.provider &&
+    existing.mailboxCount === input.mailboxCount;
+  if (!same) {
+    throw new ConflictError("This Idempotency-Key was already used for a different order");
+  }
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
+}
+
+async function createOrder(
+  actingUser: ActingUser,
+  input: CreateOrderInput,
+  idempotencyKey: string,
+): Promise<OrderWithMailboxes> {
+  if (actingUser.role !== "CUSTOMER") {
+    throw new ForbiddenError("Only customers can create orders");
+  }
+  const key = idempotencyKey.trim();
+  if (!key || key.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
+    throw new ValidationError(`Idempotency-Key must be 1 to ${MAX_IDEMPOTENCY_KEY_LENGTH} characters`);
+  }
+
+  const existing = await orderRepository.findByIdempotencyKey(prisma, actingUser.userId, key);
+  if (existing) {
+    assertSamePayload(existing, input);
+    return existing;
+  }
+
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const order = await orderRepository.create(tx, { customerId: actingUser.userId, ...input, idempotencyKey: key });
+      await mailboxRepository.createForOrder(tx, order.id, input.mailboxCount);
+      await auditLogRepository.record(tx, {
+        orderId: order.id,
+        fromStatus: null,
+        toStatus: order.status,
+        actorUserId: actingUser.userId,
+      });
+      const created = await orderRepository.findByIdWithMailboxes(tx, order.id);
+      if (!created) throw new NotFoundError("Order disappeared during creation");
+      return created;
+    });
+  } catch (error) {
+    // A concurrent request with the same key won the insert. The unique
+    // constraint is the real guard; return what the winner created.
+    if (!isUniqueViolation(error)) throw error;
+    const winner = await orderRepository.findByIdempotencyKey(prisma, actingUser.userId, key);
+    if (!winner) throw error;
+    assertSamePayload(winner, input);
+    return winner;
+  }
+}
+
+export const orderService = { createOrder };
