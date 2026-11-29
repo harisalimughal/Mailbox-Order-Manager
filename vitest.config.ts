@@ -7,6 +7,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    env: { SESSION_SECRET: "test-only-session-secret-at-least-32-chars" },
     // DB-backed tests share one Postgres and truncate tables, so files must not run in parallel.
     fileParallelism: false,
   },

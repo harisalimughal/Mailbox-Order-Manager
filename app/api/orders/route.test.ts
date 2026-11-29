@@ -1,30 +1,31 @@
 import { afterAll, beforeEach, describe, expect, test } from "vitest";
 import { prisma } from "@/lib/db/prisma";
 import type { ActingUser } from "@/lib/auth/acting-user";
+import { cookieHeaderFor, makeRequest } from "@/tests/helpers/auth";
 import { createTestUser, resetOrderTables } from "@/tests/helpers/db";
 import { POST } from "./route";
 
 const validBody = { domain: "example.com", provider: "MICROSOFT", mailboxCount: 2 };
 
 let customer: ActingUser;
+let customerCookie: string;
 
-function makeRequest(options: { headers?: Record<string, string>; body?: unknown; rawBody?: string }): Request {
-  return new Request("http://localhost/api/orders", {
+function createRequest(options: { cookie?: string; key?: string; body?: unknown; rawBody?: string; headers?: Record<string, string> }) {
+  const headers: Record<string, string> = { ...options.headers };
+  if (options.key) headers["idempotency-key"] = options.key;
+  return makeRequest("/api/orders", {
     method: "POST",
-    headers: { "content-type": "application/json", ...options.headers },
-    body: options.rawBody ?? JSON.stringify(options.body),
+    cookie: options.cookie,
+    headers,
+    body: options.rawBody === undefined ? options.body : undefined,
+    rawBody: options.rawBody,
   });
-}
-
-function asCustomer(idempotencyKey?: string): Record<string, string> {
-  const headers: Record<string, string> = { "x-user-id": customer.userId, "x-role": "CUSTOMER" };
-  if (idempotencyKey) headers["idempotency-key"] = idempotencyKey;
-  return headers;
 }
 
 beforeEach(async () => {
   await resetOrderTables();
   customer = await createTestUser("CUSTOMER");
+  customerCookie = await cookieHeaderFor(customer);
 });
 
 afterAll(async () => {
@@ -33,17 +34,18 @@ afterAll(async () => {
 
 describe("POST /api/orders", () => {
   test("creates an order and returns 201 with its mailboxes", async () => {
-    const res = await POST(makeRequest({ headers: asCustomer("k1"), body: validBody }));
+    const res = await POST(createRequest({ cookie: customerCookie, key: "k1", body: validBody }));
     const json = await res.json();
 
     expect(res.status).toBe(201);
     expect(json).toMatchObject({ status: "PENDING", domain: "example.com", provider: "MICROSOFT", mailboxCount: 2 });
+    expect(json.customerId).toBe(customer.userId);
     expect(json.mailboxes).toHaveLength(2);
   });
 
   test("replaying the same Idempotency-Key returns the same order and creates nothing new", async () => {
-    const first = await POST(makeRequest({ headers: asCustomer("k2"), body: validBody }));
-    const second = await POST(makeRequest({ headers: asCustomer("k2"), body: validBody }));
+    const first = await POST(createRequest({ cookie: customerCookie, key: "k2", body: validBody }));
+    const second = await POST(createRequest({ cookie: customerCookie, key: "k2", body: validBody }));
 
     expect(second.status).toBe(200);
     expect((await second.json()).id).toBe((await first.json()).id);
@@ -51,15 +53,15 @@ describe("POST /api/orders", () => {
   });
 
   test("reusing a key with a different body returns 409", async () => {
-    await POST(makeRequest({ headers: asCustomer("k3"), body: validBody }));
-    const res = await POST(makeRequest({ headers: asCustomer("k3"), body: { ...validBody, mailboxCount: 9 } }));
+    await POST(createRequest({ cookie: customerCookie, key: "k3", body: validBody }));
+    const res = await POST(createRequest({ cookie: customerCookie, key: "k3", body: { ...validBody, mailboxCount: 9 } }));
 
     expect(res.status).toBe(409);
     expect((await res.json()).error.code).toBe("CONFLICT");
   });
 
   test("rejects a request with no Idempotency-Key header", async () => {
-    const res = await POST(makeRequest({ headers: asCustomer(), body: validBody }));
+    const res = await POST(createRequest({ cookie: customerCookie, body: validBody }));
 
     expect(res.status).toBe(400);
     expect((await res.json()).error.code).toBe("VALIDATION_ERROR");
@@ -67,23 +69,37 @@ describe("POST /api/orders", () => {
   });
 
   test("rejects a request with no session", async () => {
-    const res = await POST(makeRequest({ headers: { "idempotency-key": "k4" }, body: validBody }));
+    const res = await POST(createRequest({ key: "k4", body: validBody }));
 
     expect(res.status).toBe(401);
     expect((await res.json()).error.code).toBe("UNAUTHORIZED");
   });
 
+  test("the old x-user-id / x-role headers no longer authenticate anyone", async () => {
+    const res = await POST(
+      createRequest({ key: "k5", headers: { "x-user-id": customer.userId, "x-role": "CUSTOMER" }, body: validBody }),
+    );
+    expect(res.status).toBe(401);
+    expect(await prisma.order.count()).toBe(0);
+  });
+
   test("rejects an admin creating an order", async () => {
     const admin = await createTestUser("ADMIN");
-    const res = await POST(
-      makeRequest({ headers: { "x-user-id": admin.userId, "x-role": "ADMIN", "idempotency-key": "k5" }, body: validBody }),
-    );
+    const res = await POST(createRequest({ cookie: await cookieHeaderFor(admin), key: "k6", body: validBody }));
 
     expect(res.status).toBe(403);
   });
 
+  test("rejects a cross-site request even with a valid cookie", async () => {
+    const res = await POST(
+      createRequest({ cookie: customerCookie, key: "k7", headers: { origin: "https://evil.example" }, body: validBody }),
+    );
+    expect(res.status).toBe(403);
+    expect(await prisma.order.count()).toBe(0);
+  });
+
   test("rejects an invalid payload with the standard error shape", async () => {
-    const res = await POST(makeRequest({ headers: asCustomer("k6"), body: { ...validBody, mailboxCount: 51 } }));
+    const res = await POST(createRequest({ cookie: customerCookie, key: "k8", body: { ...validBody, mailboxCount: 51 } }));
     const json = await res.json();
 
     expect(res.status).toBe(400);
@@ -92,7 +108,7 @@ describe("POST /api/orders", () => {
   });
 
   test("rejects a body that isn't valid JSON", async () => {
-    const res = await POST(makeRequest({ headers: asCustomer("k7"), rawBody: "{not json" }));
+    const res = await POST(createRequest({ cookie: customerCookie, key: "k9", rawBody: "{not json" }));
 
     expect(res.status).toBe(400);
     expect((await res.json()).error.code).toBe("VALIDATION_ERROR");
