@@ -19,15 +19,11 @@ Small commits per phase, not one big commit at the end.
 
 ## 2. Key Claude Code Prompts
 
-1. "yes architecture decision first". Wanted the design argued through
-   before any scaffolding.
-2. "yes with A but we will go step by step, no large commit". Picked the
+1. "yes with A but we will go step by step, no large commit". Picked the
    worker approach, set the commit discipline for the rest of the project.
-3. "if one worker crashes, then how we would deal it?". Found a gap in
-   the worker design.
-4. "middleware alone is not sufficient for authorization... BE must
+2. "middleware alone is not sufficient for authorization... BE must
    impose RBAC". Found a gap in the auth design.
-5. The Phase 1 kickoff: "Read `docs/ARCHITECTURE.md` and follow the
+3. The Phase 1 kickoff: "Read `docs/ARCHITECTURE.md` and follow the
    architectural decisions we agreed on. Start with the Next.js project
    setup, strict TypeScript, Prisma, PostgreSQL using Docker Compose,
    environment configuration, database schema, migrations and seed data
@@ -41,6 +37,32 @@ Small commits per phase, not one big commit at the end.
    fixed scope and made it raise concerns before writing code. It came
    back with a 6 task plan and flagged that auth would need a temporary
    stand-in until Phase 3.
+4. The Phase 2 kickoff: "Pay particular attention to concurrent worker
+   safety, crash recovery and per-mailbox resumability. Make sure running
+   two workers simultaneously doesn't cause duplicate provisioning, and
+   retrying an order doesn't reprocess already active mailboxes. Review
+   the proposed timeout-based crash recovery mechanism carefully,
+   especially what happens if the original worker is slow rather than
+   actually crashed. Don't assume the timeout alone guarantees safety...
+   After implementation, run the relevant tests, including concurrent
+   worker and partial failure scenarios." Made Claude find the hole in
+   its own Phase 0 design (Issue 4) and prove the fix, instead of just
+   building what was planned. It added a fencing token, tested two
+   workers, a crash and a slow worker, and checked the tests fail when
+   the protection is removed.
+5. The Phase 3 kickoff: "Implement RBAC and resource ownership checks at
+   the API and service layers. Customers should only be able to create
+   and access their own orders, while admins should be able to view all
+   orders and retry failed ones. Use middleware for page redirects, but
+   don't rely on it alone for authorization. Make sure unauthorized users
+   cannot bypass restrictions by directly calling API endpoints... Reuse
+   the existing service and repository layers rather than duplicating
+   business logic... After implementation, test authentication, role
+   restrictions and order ownership." Set the security bar before any
+   code. Claude put every role and ownership check in the services and
+   then attacked its own API with curl: a customer calling retry
+   directly, old spoofed headers, a hand-edited token claiming ADMIN, and
+   a cross-site request. All were rejected.
 
 ## 3. AI Mistakes and Corrections
 
@@ -95,11 +117,11 @@ None yet. Will note here if anything is hand-edited instead of asked for.
 | 0 | Planning and architecture | 30 min |
 | 1 | Project setup, database, core order logic and tests | 40 min |
 | 2 | Provider abstraction and background worker | 45 min |
-| 3 | Authentication and RBAC | not started |
+| 3 | Authentication and RBAC | 30 min |
 | 4 | Customer and admin dashboards | not started |
 | 5 | Final testing and bug fixes | not started |
 | 6 | Documentation and demo video | not started |
-| | **Total** | not started |
+| | **Total** | 2 h 25 min so far (phases 0 to 3) |
 
 Filled in as each phase actually finishes.
 

@@ -50,7 +50,27 @@ Seeded users (password `password123` for both):
 npm run dev
 ```
 
-Then open http://localhost:3000.
+Then open http://localhost:3000 (Next.js picks the next free port, such as
+3001, if 3000 is taken; check the terminal) and sign in with one of the
+seeded users above.
+
+## API
+
+All endpoints use the session cookie set by login. Errors always come back
+as `{ "error": { "code": "...", "message": "..." } }`.
+
+| Method and path | Who | Notes |
+|---|---|---|
+| `POST /api/auth/login` | anyone | `{ email, password }`, sets the session cookie |
+| `POST /api/auth/logout` | anyone | clears the cookie |
+| `GET /api/auth/me` | signed in | current user |
+| `POST /api/orders` | customer | `{ domain, provider, mailboxCount }` plus an `Idempotency-Key` header |
+| `GET /api/orders` | signed in | `page`, `pageSize` (max 50), `status`, `provider`. Customers only ever see their own |
+| `GET /api/orders/:id` | signed in | mailboxes and audit log. Another customer's order is a 404 |
+| `POST /api/orders/:id/retry` | admin | only for `FAILED` orders |
+
+Roles are checked in the service layer on every call, so calling the API
+directly (curl, Postman) gets the same answer as using the app.
 
 ## Run the worker
 

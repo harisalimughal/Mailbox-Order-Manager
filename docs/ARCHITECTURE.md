@@ -139,13 +139,37 @@ lib/providers/*       → Strategy pattern: MailboxProvider interface, GooglePro
                          factory keyed on Order.provider.
 worker/index.ts       → polling loop, calls OrderService directly (no HTTP hop).
 lib/auth/*            → signed httpOnly session cookie (jose), bcrypt password check.
-                         Middleware redirects pages by role (UX only); services
+middleware.ts         → redirects pages by role (UX only, Edge runtime, no DB); services
                          enforce RBAC on every call (see below): that's the real boundary.
 ```
 
 **Rejected alternative for auth:** NextAuth/Auth.js. Handles OAuth
 providers and session stores we don't need. Two seeded roles and a
 login form don't justify the boilerplate.
+
+## Key decision: sessions
+
+**Chosen: a signed JWT in an HttpOnly cookie, with the user reloaded from
+the database on every request.** The cookie is `HttpOnly`, `SameSite=Lax`,
+`Secure` in production, and lasts 8 hours. It is signed with
+`SESSION_SECRET` (HS256 via `jose`, which also runs in Edge middleware).
+The token only proves who you are. `getSession` (`lib/auth/session.ts`)
+loads the user by id and takes the **role from the database**, so a
+deleted user or a changed role takes effect on the next request, not
+when the token expires.
+
+- Login checks the password with bcrypt. A wrong password and an unknown
+  email return the same message, and an unknown email still runs a
+  bcrypt compare against a dummy hash, so response time doesn't reveal
+  which emails exist.
+- State-changing routes also reject requests whose `Origin` doesn't match
+  the host, a cheap CSRF guard on top of `SameSite=Lax`.
+
+**Rejected alternative: a server-side sessions table.** It would make
+logout truly revoke a session. With a stateless token, a stolen cookie
+keeps working until it expires (up to 8 hours) even after logout. That
+is a known limitation, accepted for the time budget; the per-request
+user lookup at least cuts off deleted users immediately.
 
 ## Key decision: where RBAC is enforced
 
@@ -154,7 +178,7 @@ middleware.** Middleware only runs for the page routes it's configured to
 match. It's fine for UX (redirect an unauthenticated visitor to `/login`,
 redirect a customer away from `/admin` pages), but it is not a security
 boundary. Nothing stops a customer from reading their session cookie and
-firing `POST /api/admin/orders/:id/retry` straight from Postman, bypassing
+firing `POST /api/orders/:id/retry` straight from Postman, bypassing
 every page entirely.
 
 So every route handler resolves the session once (`getSession(request)` →
@@ -167,9 +191,17 @@ Each service function checks authorization itself:
   the requested filters; a customer gets their own orders only, scoped by
   `actingUser.userId` from the session, **never** by a customer-supplied
   `customerId` in the query string or body.
-- `OrderService.getById(orderId, actingUser)`: a customer fetching another
-  customer's order by guessing/incrementing an ID gets 403/404, not the
-  order.
+- `OrderService.getOrder(actingUser, orderId)`: a customer fetching another
+  customer's order by guessing an id gets a 404, exactly like a missing
+  order, so ids can't be probed.
+- `OrderService.createOrder` only accepts customers.
+
+| Endpoint | Customer | Admin |
+|---|---|---|
+| `POST /api/orders` | creates own order | 403 |
+| `GET /api/orders?page&pageSize&status&provider` | own orders only | all orders |
+| `GET /api/orders/:id` | own order, else 404 | any order |
+| `POST /api/orders/:id/retry` | 403 | retries a FAILED order |
 
 This makes the route handlers and the UI irrelevant to the security
 guarantee: the check holds even if middleware is misconfigured, skipped,
