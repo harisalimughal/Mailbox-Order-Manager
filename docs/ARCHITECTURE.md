@@ -70,32 +70,46 @@ outcome is derived after processing: all mailboxes `ACTIVE` means order
 change is written to `AuditLog` in the same transaction as the change
 itself.
 
-### Worker crash recovery
+### Worker crash recovery: lease plus fencing token
 
 A worker that dies mid-order leaves it stuck in `PROVISIONING` unless
-something reclaims it. Rather than adding worker IDs/leases, this reuses
-pieces already in the design:
+something takes it over. A timeout alone can't tell a crashed worker from
+a slow one, so takeover is split into two separate questions:
 
-- Each mailbox result is committed as its own transaction and touches the
-  parent `Order.updatedAt`, a heartbeat that falls out of work already
-  being done, not a new mechanism.
-- The claim query grabs `PENDING` orders **or** `PROVISIONING` orders whose
-  `updatedAt` is older than a timeout (2 minutes, comfortably past one
-  order's worst-case processing time):
-  `WHERE status = 'PENDING' OR (status = 'PROVISIONING' AND "updatedAt" < now() - interval '2 minutes')`.
-  The same `FOR UPDATE SKIP LOCKED` claim makes reclaiming race-safe even if
-  two workers reach for the same stale order at once.
-- Reclaiming resumes rather than restarts: only mailboxes not already
-  `ACTIVE` are reprocessed, the same resumability the admin-retry path
-  uses. The reclaim itself writes its own `AuditLog` entry, so a crash
-  recovery is visible in the trail, not silent.
-- Mailboxes for one order are provisioned with bounded concurrency (not
-  strictly sequential), so a 50-mailbox order can't approach the timeout
-  just from queue depth.
+**When may another worker take over? The lease.** Claiming an order sets
+`leaseExpiresAt`. Every saved mailbox result extends it. The claim query
+also picks up `PROVISIONING` orders whose lease has run out (or is
+missing), using the same `FOR UPDATE SKIP LOCKED`, so two workers can't
+take over the same stale order at once.
 
-**Rejected alternative:** worker heartbeats with a `workerId`/lease table.
-Gives cleaner ownership semantics but is real infrastructure for a problem
-a reused timestamp already solves within the time budget.
+**Who wins if the old worker was only slow? The fencing token.** Every
+claim writes a fresh random `claimToken`. Every write a worker makes
+afterwards (saving a mailbox result, extending the lease, finishing the
+order) only applies `WHERE id = ? AND "claimToken" = ?`. Once another
+worker takes over, the slow worker's token is stale: its next write
+changes 0 rows, it sees that, and it stops without touching anything.
+The mailbox write happens in the same transaction as the fenced order
+update, which holds the order row lock, so a takeover can't slip in
+between the check and the write.
+
+- Takeover resumes rather than restarts: only mailboxes not already
+  `ACTIVE` are processed, the same resumability the admin retry uses.
+- A takeover writes its own `AuditLog` entry (`PROVISIONING → PROVISIONING`,
+  with a reason), so crash recovery is visible in the trail, not silent.
+- Mailboxes for one order are provisioned with bounded concurrency, so a
+  50-mailbox order doesn't run long enough to outlive its own lease.
+
+**What this does not guarantee.** Fencing protects our database, not the
+provider. A provider call the slow worker already sent can't be recalled,
+so the same mailbox may be requested twice. Every call therefore passes
+the mailbox id as an idempotency key, which is how real Google and
+Microsoft provisioning APIs avoid duplicates. The mock providers honor it
+only within one process, which is a known limitation of the mocks.
+
+**Rejected alternative: reusing `updatedAt` as the heartbeat, with no
+token.** This was the first version of this design. `updatedAt` also
+changes when an admin acts on an order, and without a token a slow worker
+could overwrite the result of the worker that took over from it.
 
 ## Key decision: idempotent order creation
 
@@ -170,10 +184,10 @@ surface itself, which is exactly the hole a direct API call exploits.
 ## Data model
 
 - `User(id, email, passwordHash, role[CUSTOMER|ADMIN], createdAt)`
-- `Order(id, customerId, domain, provider[GOOGLE|MICROSOFT], mailboxCount, status, idempotencyKey, createdAt, updatedAt)`,
+- `Order(id, customerId, domain, provider[GOOGLE|MICROSOFT], mailboxCount, status, idempotencyKey, claimToken?, leaseExpiresAt?, createdAt, updatedAt)`,
   unique on `(customerId, idempotencyKey)`
 - `Mailbox(id, orderId, index, emailAddress?, status[PENDING|ACTIVE|FAILED], createdAt, updatedAt)`
-- `AuditLog(id, orderId, fromStatus, toStatus, actorUserId?, createdAt)`. `actorUserId` null means the worker made the change.
+- `AuditLog(id, orderId, fromStatus, toStatus, actorUserId?, reason?, createdAt)`. `actorUserId` null means the worker made the change; `reason` says why in plain words (for example which worker claimed it, or that a lease expired).
 
 ## Error responses
 
