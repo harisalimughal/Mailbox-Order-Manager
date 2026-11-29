@@ -108,7 +108,10 @@ implements the interface itself and uses its own fake API helper.
 
 ## 4. Manual Changes
 
-None yet. Will note here if anything is hand-edited instead of asked for.
+None. I didn't edit code or docs by hand. Every change went through Claude
+Code, and my part was steering it: setting each phase's scope and risks,
+catching the mistakes listed above, and reviewing each phase before it was
+committed.
 
 ## 5. Time Tracking
 
@@ -120,10 +123,8 @@ None yet. Will note here if anything is hand-edited instead of asked for.
 | 3 | Authentication and RBAC | 30 min |
 | 4 | Customer and admin dashboards | 40 min |
 | 5 | Final testing and bug fixes | 25 min |
-| 6 | Documentation and demo video | in progress |
-| | **Total** | 3 h 30 min so far (phases 0 to 5), 30 min left of the 4 hour cap |
-
-Filled in as each phase actually finishes.
+| 6 | Documentation and demo video | 20 min |
+| | **Total** | 3 h 50 min, inside the 4 hour cap |
 
 ## 6. Final Reflection
 
