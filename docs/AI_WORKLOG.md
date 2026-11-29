@@ -64,6 +64,26 @@ then how we would deal it? the crashed worker should be dealt
 properly." Fixed by adding a timeout so a stuck order gets reclaimed and
 resumed by another worker cycle.
 
+### Issue 4: Timeout Alone Wasn't Safe (Phase 2)
+The fix for Issue 3 was a timeout on `updatedAt`. In the Phase 2 prompt I
+told Claude: "Review the proposed timeout-based crash recovery mechanism
+carefully, especially what happens if the original worker is slow rather
+than actually crashed. Don't assume the timeout alone guarantees safety."
+It was a real hole: a slow worker could wake up after another worker took
+over and overwrite its result. Fixed with a fencing token. Every claim
+gets a new token and every worker write checks it, so the slow worker's
+writes change nothing and it stops. A test hangs one worker mid-call to
+prove it, and I had Claude remove the token check to show that test then
+fails.
+
+### Issue 5: "Strategy" Built With Inheritance (Phase 2)
+Claude made Google and Microsoft both extend one base class that held all
+the logic, so they only differed by an address format. I asked: "you make
+one mailbox provider for both google and microsoft, is it the strategy
+pattern". It was still a Strategy, but the two classes read like one
+provider with two settings. Changed to composition: each provider
+implements the interface itself and uses its own fake API helper.
+
 ## 4. Manual Changes
 
 None yet. Will note here if anything is hand-edited instead of asked for.
@@ -74,7 +94,7 @@ None yet. Will note here if anything is hand-edited instead of asked for.
 |---|---|---|
 | 0 | Planning and architecture | 30 min |
 | 1 | Project setup, database, core order logic and tests | 40 min |
-| 2 | Provider abstraction and background worker | not started |
+| 2 | Provider abstraction and background worker | 45 min |
 | 3 | Authentication and RBAC | not started |
 | 4 | Customer and admin dashboards | not started |
 | 5 | Final testing and bug fixes | not started |
