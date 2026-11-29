@@ -6,7 +6,10 @@ function isUnder(pathname: string, prefix: string): boolean {
 }
 
 export function decidePageAccess(pathname: string, session: ActingUser | null): string | null {
-  if (pathname === "/login") return session ? "/" : null;
+  // Never bounce away from /login here: a correctly signed token can belong to a user who no
+  // longer exists (e.g. after a database reset), and only the login page, which checks the
+  // database, can tell. Redirecting here caused a loop between /login and the app pages.
+  if (pathname === "/login") return null;
 
   if (!session) {
     return pathname === "/" ? "/login" : `/login?next=${encodeURIComponent(pathname)}`;

@@ -28,8 +28,10 @@ describe("decidePageAccess", () => {
     expect(decidePageAccess("/orders/abc", admin)).toBeNull();
   });
 
-  test("a logged-in user is sent away from the login page", () => {
-    expect(decidePageAccess("/login", customer)).toBe("/");
+  test("middleware never redirects away from /login, even with a token (the page checks the database)", () => {
+    // Regression: a signed token for a deleted user used to loop between /login and /.
+    expect(decidePageAccess("/login", customer)).toBeNull();
+    expect(decidePageAccess("/login", admin)).toBeNull();
   });
 
   test("does not treat look-alike paths as admin pages", () => {
