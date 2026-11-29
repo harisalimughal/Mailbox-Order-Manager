@@ -6,7 +6,10 @@ import type { CreateOrderInput } from "@/lib/validation/order-schemas";
 import { orderRepository, type OrderWithMailboxes } from "@/lib/repositories/order-repository";
 import { mailboxRepository } from "@/lib/repositories/mailbox-repository";
 import { auditLogRepository } from "@/lib/repositories/audit-log-repository";
+import { userRepository } from "@/lib/repositories/user-repository";
 import { InvalidTransitionError, transition } from "@/lib/state-machine/order-state-machine";
+import type { ListOrdersQuery } from "@/lib/validation/order-query-schemas";
+import { toOrderDetailView, toOrderView, type OrderDetailView } from "./order-views";
 
 const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
 
@@ -105,4 +108,30 @@ async function retryOrder(actingUser: ActingUser, orderId: string): Promise<Orde
   });
 }
 
-export const orderService = { createOrder, retryOrder };
+async function listOrders(actingUser: ActingUser, query: ListOrdersQuery) {
+  const where: Prisma.OrderWhereInput = { status: query.status, provider: query.provider };
+  // Customers are always scoped to their own orders, whatever the query string says.
+  if (actingUser.role !== "ADMIN") where.customerId = actingUser.userId;
+
+  const skip = (query.page - 1) * query.pageSize;
+  const [orders, total] = await orderRepository.list(prisma, where, skip, query.pageSize);
+  return {
+    items: orders.map(toOrderView),
+    page: query.page,
+    pageSize: query.pageSize,
+    total,
+    totalPages: Math.ceil(total / query.pageSize),
+  };
+}
+
+async function getOrder(actingUser: ActingUser, orderId: string): Promise<OrderDetailView> {
+  const order = await orderRepository.findDetail(prisma, orderId);
+  // Someone else's order looks exactly like a missing one, so ids can't be probed.
+  if (!order || (actingUser.role !== "ADMIN" && order.customerId !== actingUser.userId)) {
+    throw new NotFoundError("Order not found");
+  }
+  const actorIds = [...new Set(order.auditLogs.flatMap((log) => (log.actorUserId ? [log.actorUserId] : [])))];
+  return toOrderDetailView(order, await userRepository.findEmailsByIds(prisma, actorIds));
+}
+
+export const orderService = { createOrder, retryOrder, listOrders, getOrder };

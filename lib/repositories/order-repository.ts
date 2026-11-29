@@ -1,9 +1,12 @@
-import type { Order, Mailbox, OrderStatus, Provider } from "@prisma/client";
+import type { AuditLog, Order, Mailbox, OrderStatus, Prisma, Provider } from "@prisma/client";
 import type { Db } from "@/lib/db/prisma";
 
 export type OrderWithMailboxes = Order & { mailboxes: Mailbox[] };
+export type OrderWithCustomer = Order & { customer: { email: string } };
+export type OrderDetailRecord = OrderWithMailboxes & OrderWithCustomer & { auditLogs: AuditLog[] };
 
 const withMailboxes = { mailboxes: { orderBy: { index: "asc" } } } as const;
+const withCustomerEmail = { customer: { select: { email: true } } } as const;
 
 export const orderRepository = {
   create(
@@ -22,6 +25,30 @@ export const orderRepository = {
 
   findByIdWithMailboxes(db: Db, id: string): Promise<OrderWithMailboxes | null> {
     return db.order.findUnique({ where: { id }, include: withMailboxes });
+  },
+
+  list(db: Db, where: Prisma.OrderWhereInput, skip: number, take: number): Promise<[OrderWithCustomer[], number]> {
+    return Promise.all([
+      db.order.findMany({
+        where,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        skip,
+        take,
+        include: withCustomerEmail,
+      }),
+      db.order.count({ where }),
+    ]);
+  },
+
+  findDetail(db: Db, id: string): Promise<OrderDetailRecord | null> {
+    return db.order.findUnique({
+      where: { id },
+      include: {
+        ...withMailboxes,
+        ...withCustomerEmail,
+        auditLogs: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+      },
+    });
   },
 
   // Compare-and-set: only applies if the order is still in `from`. Returns whether it applied.
