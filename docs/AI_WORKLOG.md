@@ -5,14 +5,15 @@
 Split the work into phases, architecture first, then implementation in
 the priority order the task brief gives:
 
-- **Phase 0 (Architecture).** Talked through the design with Claude Code
-  before writing any code, wrote it down in `docs/ARCHITECTURE.md`,
-  caught a few mistakes (below), fixed them.
-- **Phase 1:** order creation and state machine
-- **Phase 2:** provider abstraction and worker
-- **Phase 3:** admin list, retry, audit log
-- **Phase 4:** customer views
-- **Phase 5:** tests
+- **Phase 0:** planning and architecture. Talked through the design with
+  Claude Code before writing any code, wrote it down in
+  `docs/ARCHITECTURE.md`, caught a few mistakes (below), fixed them.
+- **Phase 1:** project setup, database, core order logic and tests
+- **Phase 2:** provider abstraction and background worker
+- **Phase 3:** authentication and RBAC
+- **Phase 4:** customer and admin dashboards
+- **Phase 5:** final testing and bug fixes
+- **Phase 6:** documentation and demo video
 
 Small commits per phase, not one big commit at the end.
 
@@ -59,12 +60,13 @@ None yet. Will note here if anything is hand-edited instead of asked for.
 
 | Phase | Description | Time |
 |---|---|---|
-| 0 | Architecture | 30 min |
-| 1 | Order creation and state machine | not started |
-| 2 | Provider abstraction and worker | not started |
-| 3 | Admin list, retry, audit log | not started |
-| 4 | Customer views | not started |
-| 5 | Tests | not started |
+| 0 | Planning and architecture | 30 min |
+| 1 | Project setup, database, core order logic and tests | not started |
+| 2 | Provider abstraction and background worker | not started |
+| 3 | Authentication and RBAC | not started |
+| 4 | Customer and admin dashboards | not started |
+| 5 | Final testing and bug fixes | not started |
+| 6 | Documentation and demo video | not started |
 | | **Total** | not started |
 
 Filled in as each phase actually finishes.
