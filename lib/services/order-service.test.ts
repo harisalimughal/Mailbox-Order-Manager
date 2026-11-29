@@ -25,8 +25,9 @@ afterAll(async () => {
 
 describe("orderService.createOrder", () => {
   test("creates a PENDING order with one PENDING mailbox per count and a creation audit entry", async () => {
-    const order = await orderService.createOrder(customer, input, "key-1");
+    const { order, created } = await orderService.createOrder(customer, input, "key-1");
 
+    expect(created).toBe(true);
     expect(order.status).toBe("PENDING");
     expect(order.customerId).toBe(customer.userId);
     expect(order.mailboxes.map((m) => m.index)).toEqual([1, 2, 3]);
@@ -41,7 +42,8 @@ describe("orderService.createOrder", () => {
     const first = await orderService.createOrder(customer, input, "key-2");
     const second = await orderService.createOrder(customer, input, "key-2");
 
-    expect(second.id).toBe(first.id);
+    expect(second.order.id).toBe(first.order.id);
+    expect(second.created).toBe(false);
     expect(await prisma.order.count()).toBe(1);
     expect(await prisma.mailbox.count()).toBe(3);
     expect(await prisma.auditLog.count()).toBe(1);
@@ -52,7 +54,8 @@ describe("orderService.createOrder", () => {
       Array.from({ length: 5 }, () => orderService.createOrder(customer, input, "key-race")),
     );
 
-    expect(new Set(results.map((o) => o.id)).size).toBe(1);
+    expect(new Set(results.map((r) => r.order.id)).size).toBe(1);
+    expect(results.filter((r) => r.created)).toHaveLength(1);
     expect(await prisma.order.count()).toBe(1);
     expect(await prisma.mailbox.count()).toBe(3);
     expect(await prisma.auditLog.count()).toBe(1);
@@ -69,7 +72,7 @@ describe("orderService.createOrder", () => {
   test("treats the same key from different customers as different orders", async () => {
     const a = await orderService.createOrder(customer, input, "shared-key");
     const b = await orderService.createOrder(otherCustomer, input, "shared-key");
-    expect(a.id).not.toBe(b.id);
+    expect(a.order.id).not.toBe(b.order.id);
   });
 
   test("rejects an empty or overly long idempotency key", async () => {

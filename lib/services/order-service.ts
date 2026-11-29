@@ -9,6 +9,8 @@ import { auditLogRepository } from "@/lib/repositories/audit-log-repository";
 
 const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
 
+export type CreateOrderResult = { order: OrderWithMailboxes; created: boolean };
+
 function assertSamePayload(existing: OrderWithMailboxes, input: CreateOrderInput): void {
   const same =
     existing.domain === input.domain &&
@@ -27,7 +29,7 @@ async function createOrder(
   actingUser: ActingUser,
   input: CreateOrderInput,
   idempotencyKey: string,
-): Promise<OrderWithMailboxes> {
+): Promise<CreateOrderResult> {
   if (actingUser.role !== "CUSTOMER") {
     throw new ForbiddenError("Only customers can create orders");
   }
@@ -39,11 +41,11 @@ async function createOrder(
   const existing = await orderRepository.findByIdempotencyKey(prisma, actingUser.userId, key);
   if (existing) {
     assertSamePayload(existing, input);
-    return existing;
+    return { order: existing, created: false };
   }
 
   try {
-    return await prisma.$transaction(async (tx) => {
+    const order = await prisma.$transaction(async (tx) => {
       const order = await orderRepository.create(tx, { customerId: actingUser.userId, ...input, idempotencyKey: key });
       await mailboxRepository.createForOrder(tx, order.id, input.mailboxCount);
       await auditLogRepository.record(tx, {
@@ -56,6 +58,7 @@ async function createOrder(
       if (!created) throw new NotFoundError("Order disappeared during creation");
       return created;
     });
+    return { order, created: true };
   } catch (error) {
     // A concurrent request with the same key won the insert. The unique
     // constraint is the real guard; return what the winner created.
@@ -63,7 +66,7 @@ async function createOrder(
     const winner = await orderRepository.findByIdempotencyKey(prisma, actingUser.userId, key);
     if (!winner) throw error;
     assertSamePayload(winner, input);
-    return winner;
+    return { order: winner, created: false };
   }
 }
 
