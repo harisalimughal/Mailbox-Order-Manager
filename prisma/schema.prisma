@@ -1,0 +1,83 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CUSTOMER
+  ADMIN
+}
+
+enum Provider {
+  GOOGLE
+  MICROSOFT
+}
+
+enum OrderStatus {
+  PENDING
+  PROVISIONING
+  ACTIVE
+  FAILED
+}
+
+enum MailboxStatus {
+  PENDING
+  ACTIVE
+  FAILED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  role         Role
+  createdAt    DateTime @default(now())
+  orders       Order[]
+}
+
+model Order {
+  id             String      @id @default(cuid())
+  customerId     String
+  customer       User        @relation(fields: [customerId], references: [id])
+  domain         String
+  provider       Provider
+  mailboxCount   Int
+  status         OrderStatus @default(PENDING)
+  idempotencyKey String
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  mailboxes      Mailbox[]
+  auditLogs      AuditLog[]
+
+  @@unique([customerId, idempotencyKey])
+  @@index([status, createdAt])
+}
+
+model Mailbox {
+  id           String        @id @default(cuid())
+  orderId      String
+  order        Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  index        Int
+  emailAddress String?
+  status       MailboxStatus @default(PENDING)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@unique([orderId, index])
+}
+
+model AuditLog {
+  id          String       @id @default(cuid())
+  orderId     String
+  order       Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  fromStatus  OrderStatus?
+  toStatus    OrderStatus
+  actorUserId String?
+  createdAt   DateTime     @default(now())
+
+  @@index([orderId, createdAt])
+}

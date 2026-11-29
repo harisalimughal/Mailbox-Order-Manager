@@ -30,6 +30,20 @@ docker compose down        # keeps the data
 docker compose down -v     # also deletes the data
 ```
 
+## Database: migrate and seed
+
+```bash
+npx prisma migrate deploy   # apply migrations
+npm run db:seed             # create the demo users (safe to re-run)
+```
+
+Seeded users (password `password123` for both):
+
+| Role | Email |
+|---|---|
+| Admin | admin@example.com |
+| Customer | customer@example.com |
+
 ## Run the app
 
 ```bash
