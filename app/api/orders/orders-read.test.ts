@@ -108,6 +108,16 @@ describe("GET /api/orders", () => {
     expect((await listOrders(makeRequest("/api/orders"))).status).toBe(401);
   });
 
+  test("each row carries mailbox counts by status instead of every mailbox", async () => {
+    const { order } = await orderService.createOrder(alice, { domain: "count.io", provider: "GOOGLE", mailboxCount: 3 }, "cnt");
+    await forceOrderState(order.id, "PROVISIONING", { 1: "ACTIVE", 2: "FAILED" });
+
+    const json = await (await listOrders(makeRequest("/api/orders", { cookie: aliceCookie }))).json();
+
+    expect(json.items[0].mailboxSummary).toEqual({ PENDING: 1, ACTIVE: 1, FAILED: 1 });
+    expect(json.items[0]).not.toHaveProperty("mailboxes");
+  });
+
   test("never exposes the worker's claim token", async () => {
     await place(alice, "a1");
     const json = await (await listOrders(makeRequest("/api/orders", { cookie: adminCookie }))).json();

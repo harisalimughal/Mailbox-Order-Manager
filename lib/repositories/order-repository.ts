@@ -3,6 +3,7 @@ import type { Db } from "@/lib/db/prisma";
 
 export type OrderWithMailboxes = Order & { mailboxes: Mailbox[] };
 export type OrderWithCustomer = Order & { customer: { email: string } };
+export type OrderListRecord = OrderWithCustomer & { mailboxes: Pick<Mailbox, "status">[] };
 export type OrderDetailRecord = OrderWithMailboxes & OrderWithCustomer & { auditLogs: AuditLog[] };
 
 const withMailboxes = { mailboxes: { orderBy: { index: "asc" } } } as const;
@@ -27,14 +28,14 @@ export const orderRepository = {
     return db.order.findUnique({ where: { id }, include: withMailboxes });
   },
 
-  list(db: Db, where: Prisma.OrderWhereInput, skip: number, take: number): Promise<[OrderWithCustomer[], number]> {
+  list(db: Db, where: Prisma.OrderWhereInput, skip: number, take: number): Promise<[OrderListRecord[], number]> {
     return Promise.all([
       db.order.findMany({
         where,
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip,
         take,
-        include: withCustomerEmail,
+        include: { ...withCustomerEmail, mailboxes: { select: { status: true } } },
       }),
       db.order.count({ where }),
     ]);

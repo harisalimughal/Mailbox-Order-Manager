@@ -9,7 +9,7 @@ import { auditLogRepository } from "@/lib/repositories/audit-log-repository";
 import { userRepository } from "@/lib/repositories/user-repository";
 import { InvalidTransitionError, transition } from "@/lib/state-machine/order-state-machine";
 import type { ListOrdersQuery } from "@/lib/validation/order-query-schemas";
-import { toOrderDetailView, toOrderView, type OrderDetailView } from "./order-views";
+import { toOrderDetailView, toOrderListItem, type OrderDetailView } from "./order-views";
 
 const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
 
@@ -116,7 +116,7 @@ async function listOrders(actingUser: ActingUser, query: ListOrdersQuery) {
   const skip = (query.page - 1) * query.pageSize;
   const [orders, total] = await orderRepository.list(prisma, where, skip, query.pageSize);
   return {
-    items: orders.map(toOrderView),
+    items: orders.map(toOrderListItem),
     page: query.page,
     pageSize: query.pageSize,
     total,
