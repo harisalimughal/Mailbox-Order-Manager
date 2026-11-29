@@ -48,6 +48,9 @@ model Order {
   mailboxCount   Int
   status         OrderStatus @default(PENDING)
   idempotencyKey String
+  // Set while a worker owns the order. Every worker write is fenced on claimToken.
+  claimToken     String?
+  leaseExpiresAt DateTime?
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
   mailboxes      Mailbox[]
@@ -77,6 +80,7 @@ model AuditLog {
   fromStatus  OrderStatus?
   toStatus    OrderStatus
   actorUserId String?
+  reason      String?
   createdAt   DateTime     @default(now())
 
   @@index([orderId, createdAt])

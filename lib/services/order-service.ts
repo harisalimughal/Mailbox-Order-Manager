@@ -53,6 +53,7 @@ async function createOrder(
         fromStatus: null,
         toStatus: order.status,
         actorUserId: actingUser.userId,
+        reason: "Order created",
       });
       const created = await orderRepository.findByIdWithMailboxes(tx, order.id);
       if (!created) throw new NotFoundError("Order disappeared during creation");
