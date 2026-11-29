@@ -3,6 +3,8 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { safeNextPath } from "@/lib/auth/page-access";
+import { apiFetch, ApiError } from "@/lib/client/api";
+import { Notice } from "@/components/states";
 
 export function LoginForm() {
   const router = useRouter();
@@ -15,39 +17,32 @@ export function LoginForm() {
     setSubmitting(true);
     setError(null);
     const form = new FormData(event.currentTarget);
-    const res = await fetch("/api/auth/login", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: form.get("email"), password: form.get("password") }),
-    });
-    if (res.ok) {
+    try {
+      await apiFetch(
+        "/api/auth/login",
+        { method: "POST", body: JSON.stringify({ email: form.get("email"), password: form.get("password") }) },
+        { redirectOnUnauthorized: false },
+      );
       router.replace(safeNextPath(searchParams.get("next")));
       router.refresh();
-      return;
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Sign in failed. Try again.");
+      setSubmitting(false);
     }
-    const body = await res.json().catch(() => null);
-    setError(body?.error?.message ?? "Sign in failed");
-    setSubmitting(false);
   }
 
   return (
-    <form onSubmit={onSubmit} style={{ display: "grid", gap: 12 }}>
-      <label>
-        Email
-        <input name="email" type="email" autoComplete="username" required style={{ display: "block", width: "100%" }} />
+    <form className="login__form" onSubmit={onSubmit}>
+      {error && <Notice tone="error">{error}</Notice>}
+      <label className="field">
+        <span className="field__label">Email</span>
+        <input className="input" name="email" type="email" autoComplete="username" required autoFocus />
       </label>
-      <label>
-        Password
-        <input
-          name="password"
-          type="password"
-          autoComplete="current-password"
-          required
-          style={{ display: "block", width: "100%" }}
-        />
+      <label className="field">
+        <span className="field__label">Password</span>
+        <input className="input" name="password" type="password" autoComplete="current-password" required />
       </label>
-      {error && <p role="alert" style={{ color: "crimson", margin: 0 }}>{error}</p>}
-      <button type="submit" disabled={submitting}>
+      <button type="submit" className="button" disabled={submitting}>
         {submitting ? "Signing in..." : "Sign in"}
       </button>
     </form>

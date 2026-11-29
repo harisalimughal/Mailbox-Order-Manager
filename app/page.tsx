@@ -1,11 +1,9 @@
-import { SessionStatus } from "./session-status";
+import { redirect } from "next/navigation";
+import { getPageSession } from "@/lib/auth/session";
 
-// Placeholder until the Phase 4 dashboards; middleware already sends logged-out visitors to /login.
-export default function HomePage() {
-  return (
-    <main style={{ maxWidth: 560, margin: "80px auto", padding: "0 16px", fontFamily: "system-ui, sans-serif" }}>
-      <h1>Mailbox Order Manager</h1>
-      <SessionStatus />
-    </main>
-  );
+// Home sends each role to its own dashboard.
+export default async function HomePage() {
+  const session = await getPageSession();
+  if (!session) redirect("/login");
+  redirect(session.role === "ADMIN" ? "/admin/orders" : "/orders");
 }
