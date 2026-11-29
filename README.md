@@ -8,7 +8,7 @@ how this was built with Claude Code is in [docs/AI_WORKLOG.md](docs/AI_WORKLOG.m
 
 ## Requirements
 
-- Node.js 20 or newer
+- Node.js 20.6 or newer (the worker uses `--env-file`)
 - Docker (for Postgres)
 
 ## Setup
@@ -51,6 +51,32 @@ npm run dev
 ```
 
 Then open http://localhost:3000.
+
+## Run the worker
+
+The worker provisions mailboxes for new orders. Run it in a second terminal:
+
+```bash
+npm run worker
+```
+
+It polls Postgres for pending orders, so no Redis or queue is needed. You
+can start it more than once (in more terminals) and the workers share the
+work without ever processing the same order twice.
+
+Press `Ctrl+C` once to let it finish the current order and exit. If a
+worker is killed mid-order, another worker picks that order up once its
+lease expires (30 seconds by default) and finishes only the mailboxes that
+weren't done yet.
+
+Settings (in `.env`, all optional):
+
+| Variable | Default | What it does |
+|---|---|---|
+| `WORKER_POLL_INTERVAL_MS` | 2000 | How often an idle worker checks for new orders |
+| `WORKER_LEASE_MS` | 30000 | How long a silent worker keeps an order before another may take it over |
+| `WORKER_MAILBOX_CONCURRENCY` | 5 | Mailboxes provisioned in parallel per order |
+| `PROVIDER_FAILURE_RATE` | 0.2 | Chance each mock provider call fails (0 to 1) |
 
 ## Tests
 
