@@ -6,6 +6,7 @@ import type { CreateOrderInput } from "@/lib/validation/order-schemas";
 import { orderRepository, type OrderWithMailboxes } from "@/lib/repositories/order-repository";
 import { mailboxRepository } from "@/lib/repositories/mailbox-repository";
 import { auditLogRepository } from "@/lib/repositories/audit-log-repository";
+import { InvalidTransitionError, transition } from "@/lib/state-machine/order-state-machine";
 
 const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
 
@@ -71,4 +72,37 @@ async function createOrder(
   }
 }
 
-export const orderService = { createOrder };
+async function retryOrder(actingUser: ActingUser, orderId: string): Promise<OrderWithMailboxes> {
+  if (actingUser.role !== "ADMIN") {
+    throw new ForbiddenError("Only admins can retry orders");
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const order = await orderRepository.findByIdWithMailboxes(tx, orderId);
+    if (!order) throw new NotFoundError("Order not found");
+
+    const next = transition(order.status, "RETRY");
+    // Conditional on the status we just read, so two concurrent retries can't both apply.
+    const moved = await orderRepository.updateStatusIfCurrent(tx, orderId, order.status, next);
+    if (!moved) {
+      const current = await orderRepository.findByIdWithMailboxes(tx, orderId);
+      throw new InvalidTransitionError(current?.status ?? order.status, "RETRY");
+    }
+
+    // ACTIVE mailboxes are left alone, so the worker only redoes what failed.
+    await mailboxRepository.resetFailedToPending(tx, orderId);
+    await auditLogRepository.record(tx, {
+      orderId,
+      fromStatus: order.status,
+      toStatus: next,
+      actorUserId: actingUser.userId,
+      reason: "Retried by admin",
+    });
+
+    const updated = await orderRepository.findByIdWithMailboxes(tx, orderId);
+    if (!updated) throw new NotFoundError("Order not found");
+    return updated;
+  });
+}
+
+export const orderService = { createOrder, retryOrder };
