@@ -23,12 +23,24 @@ Small commits per phase, not one big commit at the end.
    before any scaffolding.
 2. "yes with A but we will go step by step, no large commit". Picked the
    worker approach, set the commit discipline for the rest of the project.
-3. "create architecture.md first". Put the design straight into the
-   actual deliverable file instead of a separate planning doc.
-4. "if one worker crashes, then how we would deal it?". Found a gap in
+3. "if one worker crashes, then how we would deal it?". Found a gap in
    the worker design.
-5. "middleware alone is not sufficient for authorization... BE must
+4. "middleware alone is not sufficient for authorization... BE must
    impose RBAC". Found a gap in the auth design.
+5. The Phase 1 kickoff: "Read `docs/ARCHITECTURE.md` and follow the
+   architectural decisions we agreed on. Start with the Next.js project
+   setup, strict TypeScript, Prisma, PostgreSQL using Docker Compose,
+   environment configuration, database schema, migrations and seed data
+   for both customer and admin users. Then implement the core order
+   creation logic, state machine, idempotency and audit logging... Keep
+   things simple, reusable and maintainable. Avoid unnecessary
+   dependencies and overengineering, considering our time limit. Before
+   implementation, briefly explain your approach and highlight any
+   concerns... Don't proceed to the background worker or frontend yet. I
+   want to review Phase 1 before moving forward." Kept Claude inside a
+   fixed scope and made it raise concerns before writing code. It came
+   back with a 6 task plan and flagged that auth would need a temporary
+   stand-in until Phase 3.
 
 ## 3. AI Mistakes and Corrections
 
@@ -61,7 +73,7 @@ None yet. Will note here if anything is hand-edited instead of asked for.
 | Phase | Description | Time |
 |---|---|---|
 | 0 | Planning and architecture | 30 min |
-| 1 | Project setup, database, core order logic and tests | not started |
+| 1 | Project setup, database, core order logic and tests | 15 min so far (setup done) |
 | 2 | Provider abstraction and background worker | not started |
 | 3 | Authentication and RBAC | not started |
 | 4 | Customer and admin dashboards | not started |
