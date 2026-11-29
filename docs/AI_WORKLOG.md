@@ -118,13 +118,42 @@ None yet. Will note here if anything is hand-edited instead of asked for.
 | 1 | Project setup, database, core order logic and tests | 40 min |
 | 2 | Provider abstraction and background worker | 45 min |
 | 3 | Authentication and RBAC | 30 min |
-| 4 | Customer and admin dashboards | not started |
-| 5 | Final testing and bug fixes | not started |
-| 6 | Documentation and demo video | not started |
-| | **Total** | 2 h 25 min so far (phases 0 to 3) |
+| 4 | Customer and admin dashboards | 40 min |
+| 5 | Final testing and bug fixes | 25 min |
+| 6 | Documentation and demo video | in progress |
+| | **Total** | 3 h 30 min so far (phases 0 to 5), 30 min left of the 4 hour cap |
 
 Filled in as each phase actually finishes.
 
 ## 6. Final Reflection
 
-To be filled in once all phases are done.
+**What worked**
+
+- Settling the design before any code. Each big decision (worker safety,
+  idempotency, sessions) was argued out with alternatives first, so the
+  build phases were mostly execution.
+- Naming the risk in each phase prompt, not just the feature: "what if the
+  worker is slow, not crashed", "make sure users can't bypass this by
+  calling the API directly". Claude's first designs were reasonable but
+  missed exactly those cases, and naming them is what got them fixed.
+- Asking for proof, not claims. For the safety code I had Claude remove the
+  protection (row lock, fencing token, unique key handling) and show the
+  tests fail, then put it back.
+- Small commits and a stop for review after every phase, so I could read
+  and question each piece before moving on.
+
+**What I'd do differently**
+
+- Set up the separate test database and a clean clone check in Phase 1,
+  not Phase 5. The clean copy run found that a fresh install didn't work at
+  all, and that had been true since Phase 1.
+- Write `CLAUDE.md` at the start instead of the end.
+- Ask "what happens after a reset or with stale data" for every session and
+  redirect path. A redirect loop only showed up because I looked for it in
+  the testing phase.
+
+**What's left**
+
+A sessions table so logout can truly revoke a session, rate limiting on
+login, and real provider integrations instead of the mocks. Everything the
+brief asks for is done within the 4 hours.

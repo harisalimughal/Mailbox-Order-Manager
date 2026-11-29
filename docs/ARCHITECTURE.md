@@ -37,6 +37,18 @@ over something that merely looks more "production-grade."
 - 3 to 4 hour hard cap on build time.
 - Claude Code is the only AI coding tool; every part must be explainable afterward.
 
+## Design patterns
+
+| Pattern | Where | Why | Rejected alternative |
+|---|---|---|---|
+| **State machine** | `lib/state-machine/order-state-machine.ts` | One lookup table defines every legal move; anything else throws a 409. Tests walk every status and event pair. | Status checks scattered through services (`if (order.status === ...)`), easy to get inconsistent. A library like XState is far more than four states need. |
+| **Service layer** | `lib/services/` | All business rules and RBAC in one place, callable from routes, the worker and the seed alike. | Logic in route handlers, which the brief rules out and which would let the worker and API drift apart. |
+| **Repository** | `lib/repositories/` | Prisma queries in one place, taking a transaction client so services decide transaction boundaries. | Calling Prisma directly from services: workable, but queries like the claim SQL would be mixed in with rules. |
+| **Strategy** | `lib/providers/` | `MailboxProvider` interface; Google and Microsoft each implement it and are picked at runtime by `provider-registry.ts`. They share fake-network code by composition (`FakeProviderApi`). | A `switch (order.provider)` inside the worker. Also rejected: a shared base class, which made the two look like one provider with two settings. |
+| **Competing consumers (queue and worker)** | `lib/worker/`, `lib/repositories/order-claim-repository.ts` | Workers pull orders from Postgres with `FOR UPDATE SKIP LOCKED`, so any number can run without taking the same order. | BullMQ + Redis (see below). |
+| **Lease + fencing token** | `order-claim-repository.ts`, `order-worker.ts` | Crash recovery that stays safe when a worker is slow rather than dead. | Timeout on `updatedAt` alone (see below). |
+| **Idempotency key** | `lib/services/order-service.ts`, `lib/client/create-order.ts` | Safe retries of order creation, enforced by a unique constraint. | Dedupe on domain + provider (see below). |
+
 ## Key decision: how the worker stays safe
 
 **Chosen: Postgres-native claim, no extra infra.**
@@ -44,10 +56,13 @@ The worker is a standalone Node script (`npm run worker`) that polls on an
 interval. Each cycle it claims work inside one transaction:
 
 ```sql
-SELECT id FROM "Order" WHERE status = 'PENDING'
-ORDER BY "createdAt" FOR UPDATE SKIP LOCKED LIMIT 1;
--- then, same transaction:
-UPDATE "Order" SET status = 'PROVISIONING' WHERE id = $1;
+SELECT id, status FROM "Order"
+WHERE status = 'PENDING'
+   OR (status = 'PROVISIONING' AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" < now()))
+ORDER BY "createdAt" LIMIT 1
+FOR UPDATE SKIP LOCKED;
+-- then, same transaction: PENDING -> PROVISIONING through the state machine,
+-- a fresh claimToken, a new lease, and an audit entry.
 ```
 
 Because the row lock and status flip happen atomically, a second worker
@@ -64,7 +79,8 @@ plumbing it in a 3 to 4 hour task.
 
 Per-mailbox resumability means a retried order doesn't re-provision
 mailboxes that already succeeded: each `Mailbox` row has its own status.
-The worker only (re)processes mailboxes not already `ACTIVE`. An order's
+The worker only processes `PENDING` mailboxes; an admin retry resets the
+`FAILED` ones to `PENDING` and leaves `ACTIVE` ones alone. An order's
 outcome is derived after processing: all mailboxes `ACTIVE` means order
 `ACTIVE`; any mailbox `FAILED` means order `FAILED`. Every order status
 change is written to `AuditLog` in the same transaction as the change
@@ -92,8 +108,8 @@ The mailbox write happens in the same transaction as the fenced order
 update, which holds the order row lock, so a takeover can't slip in
 between the check and the write.
 
-- Takeover resumes rather than restarts: only mailboxes not already
-  `ACTIVE` are processed, the same resumability the admin retry uses.
+- Takeover resumes rather than restarts: only mailboxes still `PENDING`
+  are processed, the same resumability the admin retry uses.
 - A takeover writes its own `AuditLog` entry (`PROVISIONING → PROVISIONING`,
   with a reason), so crash recovery is visible in the trail, not silent.
 - Mailboxes for one order are provisioned with bounded concurrency, so a
@@ -114,8 +130,8 @@ could overwrite the result of the worker that took over from it.
 ## Key decision: idempotent order creation
 
 **Chosen: client-supplied `Idempotency-Key`.** The create-order form
-generates one key (`crypto.randomUUID()`) per submission attempt and sends
-it as a header. `Order` has a unique constraint on
+generates one key (`crypto.randomUUID()`) per intended order and sends it
+as a header; retries of the same order reuse it (see Frontend). `Order` has a unique constraint on
 `(customerId, idempotencyKey)`. On a unique-constraint violation, the
 service returns the existing order instead of erroring, the same pattern
 Stripe's API uses, straightforward to unit/integration test.
@@ -129,15 +145,16 @@ settles, which isn't actually what "idempotent creation" is asking for.
 
 ```
 app/api/**/route.ts   → parse + validate (zod), call a service, map result to HTTP. No logic.
-lib/services/*        → business rules: OrderService.create/retry/list, orchestrates
-                         repositories + the state machine + the provider.
-lib/repositories/*     → Prisma queries only. No business rules.
+lib/services/*        → business rules: orderService.createOrder/retryOrder/listOrders/
+                         getOrder, authService.authenticate. Orchestrates
+                         repositories + the state machine.
+lib/repositories/*    → Prisma queries only. No business rules.
 lib/state-machine/*   → pure function: transition(current, event) → next | throws.
                          Unit-tested directly, no DB involved.
-lib/providers/*       → Strategy pattern: MailboxProvider interface, GoogleProvider
-                         and MicrosoftProvider mock implementations, selected by a
-                         factory keyed on Order.provider.
-worker/index.ts       → polling loop, calls OrderService directly (no HTTP hop).
+lib/providers/*       → Strategy pattern: MailboxProvider interface, Google and
+                         Microsoft implementations, picked by provider-registry.ts.
+lib/worker/*          → claim, provision, finish; uses repositories + state machine.
+worker/index.ts       → the polling loop process (no HTTP hop).
 lib/auth/*            → signed httpOnly session cookie (jose), bcrypt password check.
 middleware.ts         → redirects pages by role (UX only, Edge runtime, no DB); services
                          enforce RBAC on every call (see below): that's the real boundary.
@@ -185,16 +202,16 @@ So every route handler resolves the session once (`getSession(request)` →
 `{ userId, role }`) and passes the acting user into the service call.
 Each service function checks authorization itself:
 
-- `OrderService.retry(orderId, actingUser)` throws `ForbiddenError` (→ 403)
+- `orderService.retryOrder(actingUser, orderId)` throws `ForbiddenError` (→ 403)
   unless `actingUser.role === 'ADMIN'`.
-- `OrderService.list(actingUser, filters)`: an admin gets all orders with
+- `orderService.listOrders(actingUser, filters)`: an admin gets all orders with
   the requested filters; a customer gets their own orders only, scoped by
   `actingUser.userId` from the session, **never** by a customer-supplied
   `customerId` in the query string or body.
-- `OrderService.getOrder(actingUser, orderId)`: a customer fetching another
+- `orderService.getOrder(actingUser, orderId)`: a customer fetching another
   customer's order by guessing an id gets a 404, exactly like a missing
   order, so ids can't be probed.
-- `OrderService.createOrder` only accepts customers.
+- `orderService.createOrder` only accepts customers.
 
 | Endpoint | Customer | Admin |
 |---|---|---|
@@ -213,6 +230,39 @@ HTTP layer.
 implied. Simpler to state, but it only protects navigation, not the API
 surface itself, which is exactly the hole a direct API call exploits.
 
+## Frontend
+
+React components only render and collect input. Everything else sits in
+`lib/client/`, so it can be read and tested without a browser:
+
+```
+lib/client/api.ts              → fetch wrapper: one error type, 401 sends you to login
+lib/client/use-polled-query.ts → fetch, then poll while something is still in flight
+lib/client/create-order.ts     → Idempotency-Key per intended order, retry policy (tested)
+lib/client/use-*.ts            → thin React hooks over the above
+components/                    → presentational pieces (table, board, timeline, states)
+app/(app)/                     → pages; server layouts check the session and role
+```
+
+The form validates with the same zod schema the API uses
+(`lib/validation/order-schemas.ts`), so the browser and server can't
+disagree about what's valid.
+
+**Live updates: polling.** Lists poll every 3 seconds and order pages every
+2, but only while something on screen is `PENDING` or `PROVISIONING`.
+Polling stops once everything has settled, pauses while the tab is
+hidden, and restarts right after a retry. **Rejected alternative:
+WebSockets or server-sent events.** They would push changes instantly,
+but need a long-lived connection and a way for the worker process to
+notify the web server. Updates every couple of seconds are enough to
+watch a mailbox order fill in.
+
+**Idempotent submit.** The form keeps one key for as long as the order
+details stay the same. A double click is ignored while a request is out,
+network errors and 5xx responses are retried automatically with the same
+key, and "Try again" reuses it too, so a retry can never create a second
+order. Changing any field makes it a different order and gets a new key.
+
 ## Data model
 
 - `User(id, email, passwordHash, role[CUSTOMER|ADMIN], createdAt)`
@@ -228,15 +278,35 @@ HTTP status, so the frontend has one shape to handle everywhere.
 
 ## Testing
 
-- Unit: `order-state-machine.test.ts`. Every valid transition succeeds,
-  every invalid one throws, admin-only transitions are rejected for
-  non-admin callers.
-- Integration: order creation. Same `Idempotency-Key` submitted twice
-  results in exactly one `Order` row.
+Vitest, 132 tests, against a real Postgres test database
+(`mailbox_orders_test`, migrated and emptied by `tests/global-setup.ts`),
+so the dev data is never touched. Prisma isn't mocked.
 
-## What's left to decide during implementation
+- **State machine** (`order-state-machine.test.ts`): every valid
+  transition succeeds and every other status and event pair throws.
+- **Order creation** (`order-service.test.ts`, `app/api/orders/route.test.ts`):
+  the same `Idempotency-Key` twice gives one order, five identical
+  concurrent requests give one order, and a reused key with a different
+  payload gets a 409.
+- **Worker** (`order-worker.test.ts`): two workers at once never process
+  the same order or mailbox twice; partial failure; retry redoes only
+  failed mailboxes; a crashed worker's order is taken over; a slow worker
+  is fenced out and can't overwrite the result.
+- **Auth and RBAC**: tampered, expired and wrong-secret tokens; role read
+  from the database; customers can't see or retry other orders, even
+  calling the API directly.
 
-Exact zod schemas, exact component breakdown, test runner (leaning
-Vitest), pagination defaults (page=1, pageSize=10). These are
-implementation details, not architectural forks, and will be made as
-small, visible commits rather than called out here in advance.
+For the safety code, the tests were also run with the protection removed
+(no row lock, no token check, no unique-violation handling) to confirm they
+fail, then restored.
+
+## Known limitations
+
+- Logout clears the cookie but can't revoke a copied token before it
+  expires (8 hours). A sessions table would fix this.
+- No rate limiting on login.
+- The mock providers dedupe idempotency keys only within one process; a
+  real provider dedupes server-side.
+- Next.js 15 bundles an older PostCSS with known advisories that only
+  matter for processing untrusted CSS, which this app never does. The fix
+  is a major upgrade to Next.js 16.
